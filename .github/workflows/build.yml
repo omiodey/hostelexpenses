@@ -1,0 +1,62 @@
+name: Build APK
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - 'README.md'
+      - 'LICENSE'
+      - 'docs/**'
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Unpack project
+        run: |
+          if [ -f project.zip ]; then
+            unzip -o project.zip
+            rm project.zip
+            git config user.name "${{ github.actor }}"
+            git config user.email "${{ github.actor_id }}+${{ github.actor }}@users.noreply.github.com"
+            git rm -q --ignore-unmatch app/hostel.p12
+            git add -A
+            git commit -m "Update app source" || true
+            git push || true
+          fi
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Load signing key
+        env:
+          KEY: ${{ secrets.SIGNING_KEY_BASE64 }}
+          PW: ${{ secrets.SIGNING_PASSWORD }}
+        run: |
+          if [ -z "$KEY" ] || [ -z "$PW" ]; then echo "Add the signing secrets first"; exit 1; fi
+          echo "$KEY" | base64 -d > "$RUNNER_TEMP/hostel.p12"
+          echo "KEYSTORE_FILE=$RUNNER_TEMP/hostel.p12" >> "$GITHUB_ENV"
+      - name: Build APK
+        env:
+          SIGNING_PASSWORD: ${{ secrets.SIGNING_PASSWORD }}
+        run: gradle assembleDebug --no-daemon
+      - name: Name the APK
+        run: cp app/build/outputs/apk/debug/app-debug.apk HostelExpenses.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: hostel-expenses-apk
+          path: HostelExpenses.apk
+      - name: Publish release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.${{ github.run_number }}
+          name: Hostel Expenses Tracker v1.${{ github.run_number }}
+          body: |
+            Download HostelExpenses.apk below, open it, and tap Install.
+            Needs Android 10 or newer.
+          files: HostelExpenses.apk
